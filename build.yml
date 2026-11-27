@@ -1,0 +1,67 @@
+name: 打包安卓 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 生成 Android 外壳工程
+        run: |
+          flutter create --platforms=android --project-name novel_helper --org com.novelhelper /tmp/shell
+          cp -r /tmp/shell/android ./android
+
+      - name: 配置 Android（联网权限、允许 http 地址、关闭云备份、应用名）
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:label="novel_helper"#android:label="小说助手"#' $M
+          sed -i 's#<application#<application android:usesCleartextTraffic="true" android:allowBackup="false"#' $M
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $M
+          grep -q "android.permission.INTERNET" $M
+          cat $M
+
+      - name: 安装依赖
+        run: flutter pub get
+
+      - name: 逻辑自测（AI 调用 / 错误提示 / 资料拼装）
+        run: dart run tool/selftest.dart
+        continue-on-error: true
+
+      - name: 打包 debug 版 APK
+        run: flutter build apk --debug
+
+      - name: 保存 APK（Actions 页面可下载）
+        uses: actions/upload-artifact@v4
+        with:
+          name: novel-helper-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+
+      - name: 发布到 Releases（手机上可直接下载 APK）
+        uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: latest-apk
+          name: 最新 APK
+          prerelease: true
+          files: build/app/outputs/flutter-apk/app-debug.apk

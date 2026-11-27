@@ -1,0 +1,59 @@
+name: 打包安卓 APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: 生成 Android 外壳工程
+        run: |
+          flutter create --platforms=android --project-name novel_helper --org com.novelhelper /tmp/shell
+          cp -r /tmp/shell/android ./android
+
+      - name: 配置 Android
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:label="novel_helper"#android:label="小说助手"#' $M
+          sed -i 's#<application#<application android:usesCleartextTraffic="true" android:allowBackup="false"#' $M
+          sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' $M
+          grep -q "android.permission.INTERNET" $M
+
+      - run: flutter pub get
+
+      - name: 逻辑自测
+        run: dart run tool/selftest.dart
+        continue-on-error: true
+
+      - run: flutter build apk --debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novel-helper-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+
+      - uses: softprops/action-gh-release@v2
+        continue-on-error: true
+        with:
+          tag_name: latest-apk
+          name: 最新 APK
+          prerelease: true
+          files: build/app/outputs/flutter-apk/app-debug.apk

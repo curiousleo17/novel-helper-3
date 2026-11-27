@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../core/ai_client.dart';
 import '../core/prompt.dart';
+import '../core/skills.dart';
 import '../db.dart';
 import '../widgets.dart';
 import 'settings_page.dart';
@@ -149,6 +150,8 @@ class _ChapterPageState extends State<ChapterPage> {
   Future<String> _assemble(String instruction) async {
     final book = await Db.I.book(_ch['book_id'] as int);
     final guide = (await Db.I.getSetting('writing_guide')) ?? kDefaultWritingGuide;
+    final prefs = (await Db.I.getSetting('writing_prefs')) ?? '';
+    final skills = skillsFromJson(await Db.I.getSetting(kSettingSkills));
     final prev = await Db.I.prevAcceptedBody(_ch['book_id'] as int, _ch['idx'] as int);
     final refs = _entries
         .where((e) => _selected.contains(e['id'] as int))
@@ -156,6 +159,8 @@ class _ChapterPageState extends State<ChapterPage> {
         .toList();
     return buildPrompt(
       guide: guide,
+      prefs: prefs,
+      skills: skills,
       entries: refs,
       prevTail: prev == null ? '' : lastParagraphs(prev, 3),
       checkpoint: '${book['checkpoint']}',
@@ -493,6 +498,68 @@ class _ChapterPageState extends State<ChapterPage> {
       toast('已保存修改');
     } catch (e) {
       _fail('保存失败：$e');
+    }
+  }
+
+  String? _previewInstruction() {
+    if (_accepted || _step >= 7) return null;
+    final fb = _feedbackC.text.trim();
+    switch (_step) {
+      case 3:
+        return _planC.text.trim().isEmpty
+            ? outlineInstruction()
+            : outlineInstruction(prevPlan: _planC.text, reason: _reasonC.text);
+      case 4:
+        return firstHalfInstruction(plan: _planC.text);
+      case 5:
+        return fb.isEmpty
+            ? firstHalfInstruction(plan: _planC.text)
+            : firstHalfInstruction(plan: _planC.text, current: _firstC.text, feedback: fb);
+      case 6:
+        return (_secondC.text.trim().isEmpty || fb.isEmpty)
+            ? secondHalfInstruction(plan: _planC.text, firstHalf: _firstC.text)
+            : secondHalfInstruction(
+                plan: _planC.text, firstHalf: _firstC.text, current: _secondC.text, feedback: fb);
+      default:
+        return outlineInstruction();
+    }
+  }
+
+  Future<void> _showPreview() async {
+    final ins = _previewInstruction();
+    if (ins == null) {
+      toast('这一步不会调用 AI。');
+      return;
+    }
+    try {
+      final text = await _assemble(ins);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('将发给 AI 的全部内容（${text.length} 字）', style: const TextStyle(fontSize: 17)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                  '这是按当前步骤、当前填写的内容拼出来的原文，点按钮时就发这些。'
+                  '${_pics.isEmpty ? '' : '另外还会附带 ${_pics.length} 张图片。'}',
+                  style: const TextStyle(fontSize: 13, color: Colors.black54),
+                ),
+                const SizedBox(height: 10),
+                SelectableText(text, style: const TextStyle(fontSize: 14, height: 1.5)),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => copyText(text), child: const Text('复制')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+          ],
+        ),
+      );
+    } catch (e) {
+      _fail('生成预览失败：$e');
     }
   }
 
@@ -858,6 +925,8 @@ class _ChapterPageState extends State<ChapterPage> {
         appBar: AppBar(
           title: Text(title),
           actions: [
+            if (!_accepted)
+              IconButton(tooltip: '查看将发给 AI 的内容', icon: const Icon(Icons.fact_check_outlined), onPressed: _showPreview),
             if (!_accepted)
               IconButton(tooltip: '导出本章', icon: const Icon(Icons.ios_share), onPressed: _export),
             IconButton(

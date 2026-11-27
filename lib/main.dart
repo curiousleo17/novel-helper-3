@@ -31,16 +31,17 @@ class NovelApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFC96442),
-          surface: const Color(0xFFFAF9F5),
+          seedColor: Colors.black,
+          dynamicSchemeVariant: DynamicSchemeVariant.monochrome,
+          surface: Colors.white,
         ),
-        scaffoldBackgroundColor: const Color(0xFFFAF9F5),
+        scaffoldBackgroundColor: Colors.white,
         visualDensity: VisualDensity.comfortable,
       ),
       builder: (context, child) {
         final mq = MediaQuery.of(context);
         return MediaQuery(
-          data: mq.copyWith(textScaler: const TextScaler.linear(1.15)),
+          data: mq.copyWith(textScaler: const TextScaler.linear(0.88)),
           child: child!,
         );
       },

@@ -6,6 +6,7 @@ import 'dart:io';
 
 import '../lib/core/ai_client.dart';
 import '../lib/core/prompt.dart';
+import '../lib/core/skills.dart';
 
 int passed = 0;
 int failed = 0;
@@ -310,6 +311,10 @@ Future<void> main() async {
     if (order[i - 1] < 0 || order[i] <= order[i - 1]) sorted = false;
   }
   check('顺序：写作指令→人物与设定→上一章结尾→停点→大意→任务', sorted, '$order');
+  final pp = buildPrompt(guide: 'GUIDE', prefs: 'MYPREFS', entries: const [], prevTail: 'TAIL', checkpoint: '', summary: 'S', instruction: 'I');
+  check('我的写作喜好紧跟写作指令之后', pp.indexOf('GUIDE') < pp.indexOf('MYPREFS') && pp.indexOf('MYPREFS') < pp.indexOf('TAIL'));
+  check('没写喜好时不出现该标题', !buildPrompt(guide: 'g', entries: const [], prevTail: '', checkpoint: '', summary: 's', instruction: 'i').contains('我的写作喜好'));
+  check('内置写作指令不再是占位版（含写法与去AI味规则）', kDefaultWritingGuide.length > 400 && kDefaultWritingGuide.contains('忠于资料') && kDefaultWritingGuide.contains('避免 AI 味'));
   check('第一章没有上一章时有说明', buildPrompt(guide: 'g', entries: const [], prevTail: '', checkpoint: '', summary: 's', instruction: 'i').contains('还没有已接受的章节'));
   check('没勾选设定、没有停点时不出现空标题', !buildPrompt(guide: 'g', entries: const [], prevTail: '', checkpoint: '', summary: 's', instruction: 'i').contains('【停点记录') );
   check('取最后三段（忽略空行）', lastParagraphs('一\n\n二\n三\r\n\r\n四\n五') == '三\n四\n五');
@@ -330,6 +335,84 @@ Future<void> main() async {
   check('导出单章格式', buildChapterText(3, '雨夜', '正文') == '第3章 雨夜\n\n正文\n');
   final bt = buildBookText('我的书', const [ChapterText(1, '开端', 'A'), ChapterText(2, '', 'B')]);
   check('导出整本格式', bt.startsWith('我的书\n') && bt.contains('第1章 开端') && bt.contains('第2章\n'));
+
+  stdout.writeln('\n【七、写作技能库（导入 / 开关 / 拼装）】');
+  const longDoc = """我的小说创作偏好｜完整整理版
+
+适用范围：跨小说通用。
+
+一、写法规则
+
+1. 作者定位与创作责任
+
+- AI必须以真正的小说主创身份工作。
+- 作者必须有自己的判断。
+
+2. 理解我的语言和真实意图
+
+- 我说"没有感觉"，AI必须主动分析。
+
+3. 人物塑造
+
+- 人物首先必须像真实生活的人。
+- 每个重要人物都应拥有自己的目标。
+
+14. 写作协作与资料管理
+
+- 每本小说应有独立的设定。
+
+---
+
+二、我个人的口味
+
+1. 整体文学审美
+
+- 我喜欢读起来像真正小说的作品。
+
+2. 特别不喜欢的写法
+
+- 不喜欢人物没有自己的目标。
+""";
+  final pr = parseSkills(longDoc);
+  check('长文拆成 6 条技能', pr.skills.length == 6, '${pr.skills.map((e) => e.title).toList()}');
+  check('小标题识别正确', pr.skills[0].title == '作者定位与创作责任' && pr.skills[2].title == '人物塑造');
+  check('分组：一、写法规则 → craft，二、我个人的口味 → taste',
+      pr.skills[0].kind == 'craft' && pr.skills[3].kind == 'craft' && pr.skills[4].kind == 'taste' && pr.skills[5].kind == 'taste');
+  check('偏聊天协作的 2 条默认关闭，其余开启',
+      pr.disabledCount == 2 && !pr.skills[1].enabled && !pr.skills[3].enabled && pr.skills[0].enabled && pr.skills[4].enabled);
+  check('内容保留原话并按条分行', pr.skills[2].content == '- 人物首先必须像真实生活的人。\n- 每个重要人物都应拥有自己的目标。', pr.skills[2].content);
+  check('开头的说明文字和分隔线不会混进技能', !pr.skills.any((e) => e.content.contains('适用范围') || e.content.contains('---')));
+
+  const shortDoc = """### 一、写法规则
+
+* AI必须承担真正的小说主创责任。
+* 每章都要有明确的故事价值。
+
+### 二、我个人的口味
+
+* 喜欢成熟、自然、细腻的小说。
+""";
+  final ps = parseSkills(shortDoc);
+  check('没有小标题的短版文档：按大标题各拆成一条', ps.skills.length == 2 && ps.skills[0].kind == 'craft' && ps.skills[1].kind == 'taste', '${ps.skills.length}');
+  check('星号列表被规整成短横线', ps.skills[0].content.startsWith('- AI必须承担'));
+  check('空文本/无结构文本识别不出内容', parseSkills('随便写一句话').skills.isEmpty && parseSkills('').skills.isEmpty);
+
+  final back = skillsFromJson(skillsToJson(pr.skills));
+  check('技能存取（JSON）往返不丢内容和开关', back.length == 6 && back[1].enabled == false && back[2].content == pr.skills[2].content && back[4].kind == 'taste');
+  check('坏数据读成空列表，不崩', skillsFromJson('not json').isEmpty && skillsFromJson(null).isEmpty);
+  check('字数只统计开着的', enabledChars(pr.skills) < enabledChars(pr.skills.map((e) => Skill(e.title, e.kind, e.content, true)).toList()));
+
+  final sp = buildPrompt(guide: 'GUIDE', prefs: 'MYPREFS', skills: pr.skills, entries: const [EntryRef('character', 'CHAR1')], prevTail: 'TAIL', checkpoint: 'CP', summary: 'SUM', instruction: 'INSTR');
+  final order2 = ['GUIDE', '人物首先必须像真实生活的人', '我喜欢读起来像真正小说的作品', 'MYPREFS', 'CHAR1', 'TAIL', 'CP', 'SUM', 'INSTR'].map(sp.indexOf).toList();
+  var sorted2 = true;
+  for (var i = 1; i < order2.length; i++) {
+    if (order2[i - 1] < 0 || order2[i] <= order2[i - 1]) sorted2 = false;
+  }
+  check('顺序：写作指令→写法技能→我的口味→个人喜好栏→人物设定→上一章→停点→大意→任务', sorted2, '$order2');
+  check('关闭的技能不会发给 AI', !sp.contains('我说"没有感觉"') && !sp.contains('每本小说应有独立的设定'));
+  check('开着的技能按分组加标题', sp.contains('【写作技能（写法规则）】') && sp.contains('【我的口味（长期审美偏好）】'));
+  check('没有技能时不出现技能标题', !buildPrompt(guide: 'g', entries: const [], prevTail: '', checkpoint: '', summary: 's', instruction: 'i').contains('写作技能'));
+  check('按意见重写时带"只改点到的问题"', firstHalfInstruction(plan: 'P', current: 'C', feedback: 'F').contains('只修改意见点到的问题') && secondHalfInstruction(plan: 'P', firstHalf: 'A', current: 'C', feedback: 'F').contains('只修改意见点到的问题'));
 
   stdout.writeln('\n结果：通过 $passed 项，失败 $failed 项');
   exit(failed == 0 ? 0 : 1);

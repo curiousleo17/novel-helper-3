@@ -4,6 +4,35 @@ import '../core/ai_client.dart';
 import '../core/prompt.dart';
 import '../db.dart';
 import '../widgets.dart';
+import 'skills_page.dart';
+
+class _Preset {
+  final String name;
+  final String format;
+  final String url;
+  final String model;
+  const _Preset(this.name, this.format, this.url, this.model);
+}
+
+const List<_Preset> _presets = [
+  _Preset('OpenAI', 'openai', 'https://api.openai.com/v1', 'gpt-4o'),
+  _Preset('Claude', 'anthropic', 'https://api.anthropic.com', 'claude-sonnet-5-5'),
+  _Preset('DeepSeek', 'openai', 'https://api.deepseek.com', 'deepseek-chat'),
+  _Preset('Gemini', 'openai', 'https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash'),
+  _Preset('通义千问', 'openai', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'),
+  _Preset('Kimi', 'openai', 'https://api.moonshot.cn/v1', 'kimi-latest'),
+  _Preset('智谱', 'openai', 'https://open.bigmodel.cn/api/paas/v4', 'glm-4-plus'),
+  _Preset('自定义', 'openai', '', ''),
+];
+const int _customIdx = 7;
+
+String _normUrl(String u) {
+  var t = u.trim();
+  while (t.endsWith('/')) {
+    t = t.substring(0, t.length - 1);
+  }
+  return t;
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -15,6 +44,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   List<Map<String, Object?>> _ais = [];
   final _guideC = TextEditingController();
+  final _prefsC = TextEditingController();
   String? _error;
   bool _guideSaved = false;
 
@@ -27,6 +57,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _guideC.dispose();
+    _prefsC.dispose();
     super.dispose();
   }
 
@@ -34,10 +65,14 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final a = await Db.I.ais();
       final g = await Db.I.getSetting('writing_guide');
+      final pf = await Db.I.getSetting('writing_prefs');
       if (!mounted) return;
       setState(() {
         _ais = a;
-        if (!_guideSaved) _guideC.text = g ?? kDefaultWritingGuide;
+        if (!_guideSaved) {
+          _guideC.text = g ?? kDefaultWritingGuide;
+          _prefsC.text = pf ?? '';
+        }
         _error = null;
       });
     } catch (e) {
@@ -54,8 +89,9 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _saveGuide() async {
     try {
       await Db.I.setSetting('writing_guide', _guideC.text);
+      await Db.I.setSetting('writing_prefs', _prefsC.text);
       _guideSaved = true;
-      toast('写作指令已保存');
+      toast('已保存');
     } catch (e) {
       setState(() => _error = '保存写作指令失败：$e');
     }
@@ -106,9 +142,37 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 8),
           BigButton('添加 AI 接口', () => _edit(), icon: Icons.add),
           const SizedBox(height: 32),
+          const Text('写作技能库', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text('把你和 GPT 整理的长篇写作规则和个人口味粘贴进来，自动拆成一条条，每条可单独开关和修改。',
+              style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
+          const SizedBox(height: 8),
+          BigButton('打开写作技能库', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SkillsPage())),
+              icon: Icons.menu_book_outlined),
+          const SizedBox(height: 32),
+          const Text('我的写作喜好', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          const Text('写你个人的口味，会紧跟在写作指令后面一起发给 AI。例如：喜欢短句；对话多于描写；不要现代网络用语；主角冷静寡言。',
+              style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _prefsC,
+            minLines: 5,
+            maxLines: null,
+            style: const TextStyle(fontSize: 16, height: 1.5),
+            decoration: const InputDecoration(border: OutlineInputBorder(), hintText: '想到什么写什么，可以不填'),
+          ),
+          const SizedBox(height: 12),
+          BigButton('保存', _saveGuide),
+          const SizedBox(height: 32),
           const Text('写作指令', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
-          const Text('每次调用 AI 时都会放在资料最前面。', style: TextStyle(fontSize: 15, color: Colors.black54)),
+          const Text(
+            '这个框里的内容就是全部，没有隐藏的部分。\n'
+            '每次调用 AI，发出去的内容依次是：\n'
+            '写作指令（就是下面这段）→ 你勾选的人物和设定 → 上一章最后三段 → 停点记录 → 本章大意 → 当前步骤的任务。\n'
+            '除此之外程序不会加别的。写章节时点右上角「查看」图标，可以看到发出去的原文。',
+            style: TextStyle(fontSize: 14, color: Colors.black54, height: 1.5)),
           const SizedBox(height: 8),
           TextField(
             controller: _guideC,
@@ -118,7 +182,7 @@ class _SettingsPageState extends State<SettingsPage> {
             decoration: const InputDecoration(border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
-          BigButton('保存写作指令', _saveGuide),
+          BigButton('保存', _saveGuide),
           const SizedBox(height: 8),
           BigButton('恢复为内置默认', () async {
             final ok = await confirmDialog(context, '把写作指令恢复成内置的默认内容吗？你现在写的会被覆盖。', ok: '恢复');
@@ -147,6 +211,7 @@ class _AiEditPageState extends State<AiEditPage> {
   late final TextEditingController _key;
   late final TextEditingController _model;
   String _format = 'openai';
+  int _preset = 0;
   bool _showKey = false;
   bool _testing = false;
   String? _error;
@@ -161,6 +226,39 @@ class _AiEditPageState extends State<AiEditPage> {
     _key = TextEditingController(text: r == null ? '' : '${r['api_key']}');
     _model = TextEditingController(text: r == null ? '' : '${r['model']}');
     _format = r == null ? 'openai' : '${r['format']}';
+    if (r == null) {
+      _preset = 0;
+      _name.text = _presets[0].name;
+      _url.text = _presets[0].url;
+      _model.text = _presets[0].model;
+    } else {
+      _preset = _customIdx;
+      for (var i = 0; i < _customIdx; i++) {
+        if (_normUrl(_presets[i].url) == _normUrl('${r['base_url']}') && _presets[i].format == _format) {
+          _preset = i;
+        }
+      }
+    }
+  }
+
+  void _applyPreset(int i) {
+    setState(() {
+      final oldName = _name.text.trim();
+      final wasPreset = _preset != _customIdx;
+      _preset = i;
+      final pr = _presets[i];
+      if (i == _customIdx) {
+        if (wasPreset) {
+          _url.clear();
+          _model.clear();
+        }
+      } else {
+        _format = pr.format;
+        _url.text = pr.url;
+        _model.text = pr.model;
+        if (oldName.isEmpty || _presets.any((e) => e.name == oldName)) _name.text = pr.name;
+      }
+    });
   }
 
   @override
@@ -269,32 +367,49 @@ class _AiEditPageState extends State<AiEditPage> {
         children: [
           if (_error != null) ErrorBanner(_error!, () => setState(() => _error = null)),
           if (_ok != null) OkBanner(_ok!),
-          _field('名称', _name, '例如：DeepSeek'),
-          const Text('接口格式', style: TextStyle(fontSize: 16)),
-          const SizedBox(height: 6),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'openai', label: Text('OpenAI 兼容')),
-              ButtonSegment(value: 'anthropic', label: Text('Anthropic')),
+          const Text('选择服务商', style: TextStyle(fontSize: 16)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (var i = 0; i < _presets.length; i++)
+                ChoiceChip(
+                  label: Text(_presets[i].name),
+                  selected: _preset == i,
+                  onSelected: (_) => _applyPreset(i),
+                ),
             ],
-            selected: {_format},
-            onSelectionChanged: (s) => setState(() => _format = s.first),
           ),
-          const SizedBox(height: 6),
-          Text(
-            isAnthropic ? 'Claude 官方格式。接口地址一般是 https://api.anthropic.com' : 'DeepSeek、GPT 等大多数服务都选这个。',
-            style: const TextStyle(fontSize: 14, color: Colors.black54),
-          ),
-          const SizedBox(height: 14),
-          _field('接口地址', _url,
-              isAnthropic ? 'https://api.anthropic.com' : '例如 https://api.deepseek.com 或 https://api.openai.com/v1'),
-          _field('API Key', _key, '只保存在这部手机上',
+          const SizedBox(height: 16),
+          _field('名称', _name, '随便起，例如：我的 DeepSeek'),
+          _field('API Key（密钥）', _key, '到服务商官网的 API Keys 页面复制，只存在这部手机上',
               obscure: !_showKey,
               suffix: IconButton(
                 icon: Icon(_showKey ? Icons.visibility_off : Icons.visibility),
                 onPressed: () => setState(() => _showKey = !_showKey),
               )),
-          _field('模型名', _model, isAnthropic ? '例如 claude-sonnet-4-5' : '例如 deepseek-chat 或 gpt-4o'),
+          ExpansionTile(
+            key: ValueKey('adv$_preset'),
+            initiallyExpanded: _preset == _customIdx,
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            title: Text(_preset == _customIdx ? '接口设置（自定义要填）' : '高级（地址和模型已自动填好，一般不用改）',
+                style: const TextStyle(fontSize: 15)),
+            children: [
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'openai', label: Text('OpenAI 兼容')),
+                  ButtonSegment(value: 'anthropic', label: Text('Anthropic')),
+                ],
+                selected: {_format},
+                onSelectionChanged: (s) => setState(() => _format = s.first),
+              ),
+              const SizedBox(height: 12),
+              _field('接口地址', _url, isAnthropic ? 'https://api.anthropic.com' : '例如 https://api.deepseek.com'),
+              _field('模型名', _model, isAnthropic ? '例如 claude-sonnet-5-5' : '例如 deepseek-chat 或 gpt-4o'),
+            ],
+          ),
           const SizedBox(height: 4),
           BigButton(_testing ? '正在测试连接…' : '测试连接', _testing ? null : _test, outlined: true, icon: Icons.wifi_tethering),
           if (_testing)

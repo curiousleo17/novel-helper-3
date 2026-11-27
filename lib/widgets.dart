@@ -21,15 +21,15 @@ void toast(String msg, {bool error = false}) {
 }
 
 final ButtonStyle bigStyle = FilledButton.styleFrom(
-  minimumSize: const Size.fromHeight(56),
+  minimumSize: const Size.fromHeight(48),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-  textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+  textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
 );
 
 final ButtonStyle bigOutlineStyle = OutlinedButton.styleFrom(
-  minimumSize: const Size.fromHeight(52),
+  minimumSize: const Size.fromHeight(46),
   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-  textStyle: const TextStyle(fontSize: 17),
+  textStyle: const TextStyle(fontSize: 16),
 );
 
 class BigButton extends StatelessWidget {

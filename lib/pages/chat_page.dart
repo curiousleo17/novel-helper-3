@@ -366,6 +366,7 @@ class _ChatTabState extends State<ChatTab> {
       final reply = await chatOnce(ai, prompt);
       final recs = parseRecords(reply);
       final applied = <Map<String, dynamic>>[];
+      var acceptedNow = false;
       for (final r in recs) {
         if (r.type == 'add') {
           final id = await Db.I.addEntry(widget.bookId, r.kind, r.text);
@@ -386,13 +387,25 @@ class _ChatTabState extends State<ChatTab> {
           applied.add({'d': describeRecord(r), 'u': {'t': 'pref', 'old': old}});
         } else if (r.type == 'accept') {
           if (!movedOn && !revisedSame && oldPending != null) {
+            acceptedNow = true;
             await _acceptChapter(oldPending, msgId, ai);
           }
         }
       }
+      // 保险：作者明确说了“所有小说都…/加到写作程序里”，但后台没记 → 程序直接记下原话
+      if (mentionsGlobalScope(userText) && !recs.any((r) => r.type == 'pref')) {
+        final raw = userText.trim();
+        final text = raw.length > 300 ? raw.substring(0, 300) : raw;
+        final old = (await Db.I.getSetting('writing_prefs')) ?? '';
+        await Db.I.setSetting('writing_prefs', appendPref(old, '（作者原话）$text'));
+        final shown = text.length <= 24 ? text : '${text.substring(0, 24)}…';
+        applied.add({'d': '【所有书通用】写作喜好（作者原话）：$shown', 'u': {'t': 'pref', 'old': old}});
+      }
       if (applied.isNotEmpty) {
         await _patchMeta(msgId, (m) => m['recs'] = applied);
         widget.onData();
+      } else if (!acceptedNow && !movedOn) {
+        await _patchMeta(msgId, (m) => m['noRec'] = true);
       }
     } on AiException catch (e) {
       await _patchMeta(msgId, (m) => m['err'] = '整理记录失败：${e.message}');
@@ -574,6 +587,7 @@ class _ChatTabState extends State<ChatTab> {
         if (r is Map) out.add(_note('已记录：${r['d']}', action: '撤销', onTap: () => _undoRec(id, i)));
       }
     }
+    if (meta['noRec'] == true && out.isEmpty) out.add(_note('这轮没有需要记录的内容。'));
     if (meta['err'] != null) out.add(_note('${meta['err']}', red: true));
     if (_working.contains(id)) out.add(_note('正在整理记录…'));
     if (out.isEmpty) return const SizedBox.shrink();

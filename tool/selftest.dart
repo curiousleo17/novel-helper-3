@@ -508,6 +508,21 @@ Future<void> main() async {
   check('追加写作经验：空的时候加短横线开头', appendPref('', '开头直接进入冲突') == '- 开头直接进入冲突');
   check('追加写作经验：接在原有内容后面', appendPref('- 旧的\n', '新的') == '- 旧的\n- 新的');
 
+  stdout.writeln('\n【十、记什么、记到哪（本书 / 所有书）】');
+  final rp2 = buildRecordPrompt(entries: const [], userMessage: 'u', aiReply: 'a');
+  check('记账请求写明两种范围：只对这本书 / 对所有书', rp2.contains('只对这一本书有效') && rp2.contains('对作者以后写的所有书都有效'));
+  check('记账请求：喜好覆盖题材偏好，并给出"女女"的例子', rp2.contains('喜欢什么题材') && rp2.contains('大部分是女女题材'));
+  check('记账请求：作者说"加到写作程序里"一定要记为喜好', rp2.contains('加到写作程序里') && rp2.contains('一定要用「喜好」'));
+  check('聊天约定：不要承诺记住、不要复述作者的话', chatOutputRules(1).contains('不要说“我记住了”') && chatOutputRules(1).contains('不要复述作者刚说过的话'));
+  check('记录描述标明范围：【这本书】/【所有书通用】',
+      describeRecord(RecordItem('add', 'world', null, '女女世界')).startsWith('【这本书】') &&
+          describeRecord(RecordItem('pref', '', null, '女女题材')).startsWith('【所有书通用】'));
+  check('作者原话命中：加到写作程序里 / 所有小说 / 以后都',
+      mentionsGlobalScope('那你就把这个设定加到所谓的写作程序中') && mentionsGlobalScope('我希望贯穿所有小说') && mentionsGlobalScope('以后都这样写'));
+  check('普通对话不会误触发保险', !mentionsGlobalScope('写第一章') && !mentionsGlobalScope('开头太慢了') && !mentionsGlobalScope('她手里有把钥匙'));
+  check('这次截图里作者的那句话会命中保险',
+      mentionsGlobalScope('我让你现在写这篇小说中肯定是女女的，但是我希望我让你写小说的时候大部分都是女女的，那你就把这个设定加到所谓的写作程序中，那这样不就可以贯穿所有的小说了吗'));
+
   stdout.writeln('\n结果：通过 $passed 项，失败 $failed 项');
   exit(failed == 0 ? 0 : 1);
 }

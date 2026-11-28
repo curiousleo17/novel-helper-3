@@ -100,7 +100,8 @@ String compressForHistory(String reply) {
   return b.toString().trim();
 }
 
-String chatOutputRules(int nextIdx) => '''- 你是和作者一起写这本书的合作者。作者提出想法、反馈或不满时，先弄明白背后的原因，像合作者一样讨论、给出你的判断和建议；作者说可以写了再写。
+String chatOutputRules(int nextIdx) => '''- 作者说出的设定、偏好、经验，程序会在后台自动分类记录（只对这本书有效的记进这本书，对所有书都有效的记进作者的写作喜好）。记录的事你不用管，不要说“我记住了”“我会始终遵循”这类话，也不要复述作者刚说过的话来表示理解，直接按要求去做，或者讨论下一步。
+- 你是和作者一起写这本书的合作者。作者提出想法、反馈或不满时，先弄明白背后的原因，像合作者一样讨论、给出你的判断和建议；作者说可以写了再写。
 - 平常像聊天一样直接回答，自然简短，不要列提纲，不要客套。
 - 只有当你写出了完整的一章（新写的一章，或按要求改写后的整章）时，才把整章正文放进标记里：第一行写 <<<正文 第N章 标题>>>，最后一行写 <<<完>>>。标记里只放小说正文，不放说明。
 - N 是章号：写新的一章用第$nextIdx章；改写已有的章节，用原来的章号。
@@ -256,13 +257,24 @@ String buildRecordPrompt({
   b.writeln('改人物[序号]：这一条改好后的完整文字');
   b.writeln('改关系[序号]：这一条改好后的完整文字');
   b.writeln('改世界[序号]：这一条改好后的完整文字');
-  b.writeln('喜好：一条以后写作都适用的经验或偏好');
+  b.writeln('喜好：一条对所有书都适用的偏好或经验');
   b.writeln('接受上一稿：是');
+  b.writeln();
+  b.writeln('【分类原则】作者说的每一条信息，先判断它管多大范围：');
+  b.writeln('- 只对这一本书有效（这本书的人物、关系、家族、世界规则、剧情设定）→ 用「新增人物/关系/世界」或「改…[序号]」。');
+  b.writeln('- 对作者以后写的所有书都有效（喜欢什么题材、什么类型的人物和关系；文风、节奏、写法上的偏好和禁忌）→ 用「喜好」，写成一句不依赖具体剧情的通用规则。');
+  b.writeln('- 作者明确说了“以后都这样”“所有小说都……”“加到写作程序里”这类话，一定要用「喜好」记下来，不能漏。');
+  b.writeln('- 一句话两种范围都沾边时，两边都记：这本书记具体设定，喜好记通用倾向。');
+  b.writeln('例：作者说“这本肯定是女女，而且我以后写的小说大部分都是女女”，应输出：');
+  b.writeln('新增世界：这本书是以女性角色和女女关系为中心的世界。');
+  b.writeln('喜好：作者写的小说大部分是女女题材，以女性角色和女女关系为中心。');
+  b.writeln('例：作者说“开头太慢了”，应输出：');
+  b.writeln('喜好：开头直接进入冲突，不要铺垫太久。');
   b.writeln();
   b.writeln('【规则】');
   b.writeln('- 只记作者明确说出的确定信息。讨论中的假设、助手自己的建议、还没定的想法，不要记。');
   b.writeln('- 已有的内容不要重复记。已有人物或设定有变化，用「改…[序号]」写出改好后的完整文字。');
-  b.writeln('- 「喜好」记的是作者对写法、文风、节奏的反馈和偏好，要抽象成以后每章都适用的一句话规则（例如作者说“开头太慢了”，可以记“开头直接进入冲突，不要铺垫太久”）。不要写具体剧情。');
+  b.writeln('- 「喜好」不要写具体剧情，要能用在以后任何一本书上。');
   b.writeln('- 只有在【待定稿】存在，并且作者这条消息表示满意、同意，或要接着写、写下一章时，才写「接受上一稿：是」。作者要求修改、不满意、还在讨论时，不要写。');
   b.writeln('- 每条一段话，简洁具体。');
   return b.toString();
@@ -344,16 +356,16 @@ List<RecordItem> parseRecords(String text) {
 }
 
 String describeRecord(RecordItem r) {
-  String clip(String s) => s.length <= 24 ? s : '${s.substring(0, 24)}…';
+  String clip(String t) => t.length <= 24 ? t : '${t.substring(0, 24)}…';
   switch (r.type) {
     case 'add':
-      return '新增${kKindLabels[r.kind]}：${clip(r.text)}';
+      return '【这本书】新增${kKindLabels[r.kind]}：${clip(r.text)}';
     case 'edit':
-      return '修改${kKindLabels[r.kind]}[${r.index}]：${clip(r.text)}';
+      return '【这本书】修改${kKindLabels[r.kind]}[${r.index}]：${clip(r.text)}';
     case 'accept':
       return '你确认了上一稿';
     default:
-      return '记下写作经验：${clip(r.text)}';
+      return '【所有书通用】写作喜好：${clip(r.text)}';
   }
 }
 
@@ -380,4 +392,14 @@ String appendPref(String old, String item) {
   final t = item.trim();
   if (old.trim().isEmpty) return '- $t';
   return '${old.trimRight()}\n- $t';
+}
+
+/// 作者是否明确表示「这条对所有书都适用 / 要加进写作程序」。
+/// 命中时，即使后台 AI 没记，程序也会把作者原话记进写作喜好。
+bool mentionsGlobalScope(String t) {
+  const keys = [
+    '写作程序', '所有小说', '所有的小说', '每本小说', '每一本小说', '每本书', '所有书',
+    '以后都', '以后所有', '以后写的', '贯穿所有', '贯穿每', '永久', '一直都要',
+  ];
+  return keys.any(t.contains);
 }

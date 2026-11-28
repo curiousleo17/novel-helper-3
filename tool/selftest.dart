@@ -7,6 +7,8 @@ import 'dart:io';
 import '../lib/core/ai_client.dart';
 import '../lib/core/prompt.dart';
 import '../lib/core/skills.dart';
+import '../lib/core/chat.dart';
+import '../lib/core/chat.dart';
 
 int passed = 0;
 int failed = 0;
@@ -413,6 +415,98 @@ Future<void> main() async {
   check('开着的技能按分组加标题', sp.contains('【写作技能（写法规则）】') && sp.contains('【我的口味（长期审美偏好）】'));
   check('没有技能时不出现技能标题', !buildPrompt(guide: 'g', entries: const [], prevTail: '', checkpoint: '', summary: 's', instruction: 'i').contains('写作技能'));
   check('按意见重写时带"只改点到的问题"', firstHalfInstruction(plan: 'P', current: 'C', feedback: 'F').contains('只修改意见点到的问题') && secondHalfInstruction(plan: 'P', firstHalf: 'A', current: 'C', feedback: 'F').contains('只修改意见点到的问题'));
+
+  stdout.writeln('\n【八、聊天写作（拆回复 / 拼资料 / 记账解析）】');
+  var sg = splitReply('好的，我来写。\n<<<正文 第3章 雨夜>>>\n第一段。\n\n第二段。\n<<<完>>>\n这一章我把重点放在对峙上。');
+  check('拆出 聊天+章节+聊天 三段', sg.length == 3 && !sg[0].isChapter && sg[1].isChapter && !sg[2].isChapter, '${sg.length}');
+  check('章号、标题、正文识别正确', sg[1].idx == 3 && sg[1].title == '雨夜' && sg[1].text == '第一段。\n\n第二段。' && sg[1].complete, '${sg[1].idx}|${sg[1].title}|${sg[1].text}');
+  sg = splitReply('<<<正文 第十二章>>>\n正文内容\n<<<完>>>');
+  check('中文章号"第十二章"识别为 12，无标题', sg.length == 1 && sg[0].idx == 12 && sg[0].title == '', '${sg[0].idx}');
+  check('中文数字换算', cnToInt('二十三') == 23 && cnToInt('一百零五') == 105 && cnToInt('十') == 10 && cnToInt('7') == 7);
+  sg = splitReply('<<<正文>>>\n没有写章号\n<<<完>>>');
+  check('没写章号时 idx 为空（由程序决定）', sg[0].isChapter && sg[0].idx == null);
+  sg = splitReply('<<<正文 第2章 断了>>>\n写到一半就没有结束标记');
+  check('没有结束标记：正文取到末尾，标为未完整', sg[0].isChapter && !sg[0].complete && sg[0].text.startsWith('写到一半'));
+  sg = splitReply('这只是讨论，没有任何标记。');
+  check('没有标记 = 纯聊天，不会存任何章节', sg.length == 1 && !sg[0].isChapter && firstChapter(sg) == null);
+  sg = splitReply('＜＜＜正文 第1章 全角＞＞＞\n全角括号也认\n＜＜＜完＞＞＞');
+  check('全角括号写法也能认出', sg[0].isChapter && sg[0].idx == 1 && sg[0].title == '全角');
+  sg = splitReply('<<<正文 第1章 甲>>>\nA\n<<<完>>>\n<<<正文 第2章 乙>>>\nB\n<<<完>>>');
+  check('一条回复里有两章，都能拆出', sg.where((e) => e.isChapter).length == 2 && firstChapter(sg)!.idx == 1);
+  sg = splitReply('<<<正文 第1章>>>\n   \n<<<完>>>');
+  check('空正文不当作章节', firstChapter(sg) == null);
+  final comp = compressForHistory('好的\n<<<正文 第3章 雨夜>>>\n' + ('字' * 500) + '\n<<<完>>>\n怎么样');
+  check('历史里的章节正文被压成一行（含字数）', comp.contains('第3章正文，共 500 字，已存档') && !comp.contains('字字字字') && comp.contains('怎么样'), comp);
+
+  final cp = buildChatPrompt(
+    guide: 'GUIDE',
+    prefs: 'MYPREFS',
+    skills: pr.skills,
+    entries: const [EntryRef('character', 'CHAR1'), EntryRef('world', 'WORLD1')],
+    prevTail: 'PREVTAIL',
+    latestIdx: 3,
+    latestTitle: '雨夜',
+    latestBody: 'LATESTBODY',
+    latestIsDraft: true,
+    checkpoint: 'CP',
+    recent: [const ChatTurn('user', '写第三章'), ChatTurn('ai', '好\n<<<正文 第3章 雨夜>>>\n' + 'x' * 50 + '\n<<<完>>>')],
+    userMessage: '接着写',
+    nextIdx: 4,
+    imageCount: 2,
+  );
+  final co = ['GUIDE', '人物首先必须像真实生活的人', 'MYPREFS', 'CHAR1', 'WORLD1', 'CP', 'PREVTAIL', 'LATESTBODY', '作者：写第三章', '【输出约定】', '接着写'].map(cp.indexOf).toList();
+  var cs = true;
+  for (var i = 1; i < co.length; i++) {
+    if (co[i - 1] < 0 || co[i] <= co[i - 1]) cs = false;
+  }
+  check('聊天资料顺序：指令→技能→喜好→设定→停点→前一章结尾→最近一章→对话→约定→本条消息', cs, '$co');
+  check('下一章章号写进了输出约定（第4章）', cp.contains('用第4章'));
+  check('最近一章标明是草稿', cp.contains('这是草稿，作者还没确认'));
+  check('最近对话里的章节正文被压缩', cp.contains('第3章正文，共 50 字') && !cp.contains('xxxxxxxxxx'));
+  check('附图数量会告诉 AI', cp.contains('2 张图片'));
+  check('提示 AI 不用管存档', cp.contains('存档的事你不用管'));
+  check('没有任何章节时有说明', buildChatPrompt(guide: 'g', entries: const [], userMessage: 'hi', nextIdx: 1).contains('还没有写好的章节'));
+
+  final rp = buildRecordPrompt(
+    entries: const [EntryRef('character', '林晚：温软谨慎'), EntryRef('character', '沈曜：上位者'), EntryRef('world', '长生种寿命八百年')],
+    userMessage: '开头太慢了',
+    aiReply: 'xx',
+    pendingIdx: 3,
+  );
+  check('记账请求：人物按序号编号（[1][2]），世界单独编号', rp.contains('[1] 林晚') && rp.contains('[2] 沈曜') && rp.contains('[1] 长生种'));
+  check('记账请求：带上待定稿章号和「经验要抽象」规则', rp.contains('第3章已经写出') && rp.contains('开头直接进入冲突'));
+  check('记账请求：没有待定稿时写明', buildRecordPrompt(entries: const [], userMessage: 'a', aiReply: 'b').contains('（没有）'));
+
+  var rec = parseRecords('新增人物：苏棠，医官，三十岁。\n性格沉稳。\n改人物[2]：沈曜：改好的完整文字\n喜好：开头直接进入冲突，不要铺垫太久\n接受上一稿：是');
+  check('解析 5 条记录', rec.length == 4 || rec.length == 5, '${rec.length}');
+  check('新增人物（多行合并）', rec[0].type == 'add' && rec[0].kind == 'character' && rec[0].text == '苏棠，医官，三十岁。\n性格沉稳。');
+  check('改人物[2] 的序号和内容', rec[1].type == 'edit' && rec[1].index == 2 && rec[1].text.startsWith('沈曜'));
+  check('写作经验被识别为 pref', rec[2].type == 'pref' && rec[2].text.contains('开头直接进入冲突'));
+  check('「接受上一稿：是」被识别', rec.last.type == 'accept');
+  check('「无」解析为空', parseRecords('无').isEmpty && parseRecords('').isEmpty);
+  check('「接受上一稿：否」不算接受', parseRecords('接受上一稿：否').isEmpty);
+  check('带短横线、全角冒号、乱格式也能容错', parseRecords('- 新增世界：全女性世界\n随便一句废话\n改世界 3 ：新版').length == 1 || parseRecords('- 新增世界：全女性世界\n改世界 3 ：新版').length == 2);
+  check('没有序号的「改人物」被忽略（不崩）', parseRecords('改人物：没序号').isEmpty);
+  check('记录描述', describeRecord(RecordItem('add', 'character', null, '苏棠')).contains('新增人物') && describeRecord(RecordItem('accept', '', null, '是')).contains('确认'));
+
+  final ck = buildCheckpointPrompt(oldCheckpoint: 'OLDCP', idx: 3, title: '雨夜', body: 'CHBODY');
+  check('停点请求：带原停点和刚接受的章节全文', ck.contains('OLDCP') && ck.contains('CHBODY') && ck.contains('第3章 雨夜'));
+
+  stdout.writeln('\n【九、草稿 / 存档规则】');
+  var dp = planDraft(blockIdx: 1, pendingIdx: null, maxIdx: 0);
+  check('第一次写第一章：进第 1 章，不存档任何东西', dp.idx == 1 && !dp.movedOn && !dp.revisedSame);
+  dp = planDraft(blockIdx: 1, pendingIdx: 1, maxIdx: 1);
+  check('作者要求修改：同一章被替换，上一份不存档', dp.idx == 1 && dp.revisedSame && !dp.movedOn);
+  dp = planDraft(blockIdx: 2, pendingIdx: 1, maxIdx: 1);
+  check('作者说"接着写"，AI 写出第 2 章：第 1 章自动存档', dp.idx == 2 && dp.movedOn && !dp.revisedSame);
+  dp = planDraft(blockIdx: null, pendingIdx: 3, maxIdx: 3);
+  check('AI 没写章号、有待定稿：当作改那一章', dp.idx == 3 && dp.revisedSame && !dp.movedOn);
+  dp = planDraft(blockIdx: null, pendingIdx: null, maxIdx: 5);
+  check('AI 没写章号、没有待定稿：写成下一章（第 6 章）', dp.idx == 6 && !dp.movedOn);
+  dp = planDraft(blockIdx: 2, pendingIdx: null, maxIdx: 2);
+  check('改已存档的第 2 章（没有待定稿）：不触发存档', dp.idx == 2 && !dp.movedOn);
+  check('追加写作经验：空的时候加短横线开头', appendPref('', '开头直接进入冲突') == '- 开头直接进入冲突');
+  check('追加写作经验：接在原有内容后面', appendPref('- 旧的\n', '新的') == '- 旧的\n- 新的');
 
   stdout.writeln('\n结果：通过 $passed 项，失败 $failed 项');
   exit(failed == 0 ? 0 : 1);

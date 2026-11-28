@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../core/prompt.dart';
 import '../db.dart';
 import '../widgets.dart';
-import 'chapter_page.dart';
+import 'chapter_read_page.dart';
+import 'chat_page.dart';
 import 'settings_page.dart';
 
 class BookPage extends StatefulWidget {
@@ -58,10 +59,9 @@ class _BookPageState extends State<BookPage> {
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
+      ChatTab(key: const ValueKey('chat'), bookId: widget.bookId, onData: () => setState(() => _rev++)),
       ChaptersTab(key: ValueKey('ch$_rev'), bookId: widget.bookId, bookTitle: _title, onChanged: () => setState(() => _rev++)),
-      EntriesTab(key: ValueKey('c$_rev'), bookId: widget.bookId, kind: 'character'),
-      EntriesTab(key: ValueKey('r$_rev'), bookId: widget.bookId, kind: 'relation'),
-      EntriesTab(key: ValueKey('w$_rev'), bookId: widget.bookId, kind: 'world'),
+      EntriesGroupTab(key: ValueKey('eg$_rev'), bookId: widget.bookId),
       CheckpointTab(key: ValueKey('cp$_rev'), bookId: widget.bookId),
     ];
     return Scaffold(
@@ -86,10 +86,9 @@ class _BookPageState extends State<BookPage> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         destinations: const [
+          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '写作'),
           NavigationDestination(icon: Icon(Icons.menu_book), label: '章节'),
-          NavigationDestination(icon: Icon(Icons.person), label: '人物'),
-          NavigationDestination(icon: Icon(Icons.diversity_3), label: '关系'),
-          NavigationDestination(icon: Icon(Icons.public), label: '世界'),
+          NavigationDestination(icon: Icon(Icons.people_outline), label: '设定'),
           NavigationDestination(icon: Icon(Icons.bookmark), label: '停点'),
         ],
       ),
@@ -140,7 +139,7 @@ class _ChaptersTabState extends State<ChaptersTab> {
   }
 
   Future<void> _open(int id) async {
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => ChapterPage(chapterId: id)));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ChapterReadPage(chapterId: id)));
     widget.onChanged();
   }
 
@@ -194,12 +193,6 @@ class _ChaptersTabState extends State<ChaptersTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'addChapter',
-        onPressed: _add,
-        icon: const Icon(Icons.add),
-        label: const Text('新章节', style: TextStyle(fontSize: 17)),
-      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -209,7 +202,7 @@ class _ChaptersTabState extends State<ChaptersTab> {
                 if (_list.isEmpty)
                   const Padding(
                     padding: EdgeInsets.all(24),
-                    child: Text('还没有章节。\n点右下角「新章节」开始写。\n\n建议先到「人物」「关系」「世界」里录入设定。',
+                    child: Text('还没有章节。\n到「写作」里和 AI 聊，写好的章节会自动出现在这里。',
                         textAlign: TextAlign.center, style: TextStyle(fontSize: 18, height: 1.6)),
                   ),
                 for (final c in _list)
@@ -220,9 +213,9 @@ class _ChaptersTabState extends State<ChaptersTab> {
                           style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
                       subtitle: Text(
                         c['accepted'] == 1
-                            ? '已接受并存档'
-                            : '进行中：第 ${c['step']}/7 步 ${_stepNames[((c['step'] as int) - 1).clamp(0, 6)]}',
-                        style: TextStyle(fontSize: 15, color: c['accepted'] == 1 ? Colors.green.shade800 : Colors.orange.shade900),
+                            ? '已存档'
+                            : ('${c['body']}'.isNotEmpty ? '草稿（说"接着写"就会存档）' : '空章节'),
+                        style: TextStyle(fontSize: 15, color: c['accepted'] == 1 ? Colors.black54 : Colors.black87),
                       ),
                       trailing: PopupMenuButton<String>(
                         onSelected: (v) {
@@ -501,5 +494,41 @@ class _CheckpointTabState extends State<CheckpointTab> {
         const SizedBox(height: 24),
       ],
     );
+  }
+}
+
+
+// ================= 设定（人物 / 关系 / 世界） =================
+class EntriesGroupTab extends StatefulWidget {
+  final int bookId;
+  const EntriesGroupTab({super.key, required this.bookId});
+
+  @override
+  State<EntriesGroupTab> createState() => _EntriesGroupTabState();
+}
+
+class _EntriesGroupTabState extends State<EntriesGroupTab> {
+  String _kind = 'character';
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'character', label: Text('人物')),
+              ButtonSegment(value: 'relation', label: Text('关系与家族')),
+              ButtonSegment(value: 'world', label: Text('世界规则')),
+            ],
+            selected: {_kind},
+            onSelectionChanged: (s) => setState(() => _kind = s.first),
+          ),
+        ),
+      ),
+      Expanded(child: EntriesTab(key: ValueKey(_kind), bookId: widget.bookId, kind: _kind)),
+    ]);
   }
 }

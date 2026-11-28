@@ -4,6 +4,12 @@ import 'package:sqflite/sqflite.dart';
 import 'core/ai_client.dart';
 
 /// 本地存储。所有操作即时写入 SQLite，关掉重开不丢。
+const String _messagesSql = '''CREATE TABLE IF NOT EXISTS messages(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          book_id INTEGER NOT NULL, role TEXT NOT NULL,
+          content TEXT NOT NULL, meta TEXT NOT NULL DEFAULT '',
+          created INTEGER NOT NULL)''';
+
 class Db {
   Db._();
   static final Db I = Db._();
@@ -19,7 +25,7 @@ class Db {
     final dir = await getDatabasesPath();
     return openDatabase(
       p.join(dir, 'novel_helper.db'),
-      version: 1,
+      version: 2,
       onCreate: (d, v) async {
         await d.execute('''CREATE TABLE ais(
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -47,6 +53,10 @@ class Db {
           second_half TEXT NOT NULL DEFAULT '',
           body TEXT NOT NULL DEFAULT '',
           accepted INTEGER NOT NULL DEFAULT 0)''');
+        await d.execute(_messagesSql);
+      },
+      onUpgrade: (d, oldV, newV) async {
+        if (oldV < 2) await d.execute(_messagesSql);
       },
     );
   }
@@ -145,6 +155,7 @@ class Db {
     await d.transaction((t) async {
       await t.delete('entries', where: 'book_id=?', whereArgs: [id]);
       await t.delete('chapters', where: 'book_id=?', whereArgs: [id]);
+      await t.delete('messages', where: 'book_id=?', whereArgs: [id]);
       await t.delete('books', where: 'id=?', whereArgs: [id]);
     });
   }
@@ -214,5 +225,125 @@ class Db {
     final r = await d.query('chapters',
         where: 'book_id=? AND idx<? AND accepted=1', whereArgs: [bookId, idx], orderBy: 'idx DESC', limit: 1);
     return r.isEmpty ? null : r.first['body'] as String;
+  }
+
+  // ---------- 聊天消息 ----------
+  Future<List<Map<String, Object?>>> messages(int bookId) async {
+    final d = await db;
+    return d.query('messages', where: 'book_id=?', whereArgs: [bookId], orderBy: 'id');
+  }
+
+  Future<int> addMessage(int bookId, String role, String content, String meta) async {
+    final d = await db;
+    return d.insert('messages', {
+      'book_id': bookId,
+      'role': role,
+      'content': content,
+      'meta': meta,
+      'created': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> updateMessageMeta(int id, String meta) async {
+    final d = await db;
+    await d.update('messages', {'meta': meta}, where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<void> deleteMessage(int id) async {
+    final d = await db;
+    await d.delete('messages', where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<void> clearMessages(int bookId) async {
+    final d = await db;
+    await d.delete('messages', where: 'book_id=?', whereArgs: [bookId]);
+  }
+
+  // ---------- 设定条目（返回新 id） ----------
+  Future<int> addEntry(int bookId, String kind, String content) async {
+    final d = await db;
+    return d.insert('entries', {
+      'book_id': bookId,
+      'kind': kind,
+      'content': content,
+      'created': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> setEntryContent(int id, String content) async {
+    final d = await db;
+    await d.update('entries', {'content': content}, where: 'id=?', whereArgs: [id]);
+  }
+
+  // ---------- 聊天写作的章节 ----------
+  Future<int> maxChapterIdx(int bookId) async {
+    final d = await db;
+    return Sqflite.firstIntValue(
+            await d.rawQuery('SELECT MAX(idx) FROM chapters WHERE book_id=?', [bookId])) ??
+        0;
+  }
+
+  /// 最近一章（有正文的，不管是草稿还是已存档）。
+  Future<Map<String, Object?>?> latestChapter(int bookId) async {
+    final d = await db;
+    final r = await d.query('chapters',
+        where: "book_id=? AND body<>''", whereArgs: [bookId], orderBy: 'idx DESC', limit: 1);
+    return r.isEmpty ? null : Map<String, Object?>.from(r.first);
+  }
+
+  /// 待确认的草稿（有正文、还没存档的最近一章）。
+  Future<Map<String, Object?>?> pendingChapter(int bookId) async {
+    final d = await db;
+    final r = await d.query('chapters',
+        where: "book_id=? AND accepted=0 AND body<>''", whereArgs: [bookId], orderBy: 'idx DESC', limit: 1);
+    return r.isEmpty ? null : Map<String, Object?>.from(r.first);
+  }
+
+  /// 比 idx 小的最近一章的正文（取「再前一章的结尾」）。
+  Future<String?> bodyBefore(int bookId, int idx) async {
+    final d = await db;
+    final r = await d.query('chapters',
+        where: "book_id=? AND idx<? AND body<>''", whereArgs: [bookId, idx], orderBy: 'idx DESC', limit: 1);
+    return r.isEmpty ? null : r.first['body'] as String;
+  }
+
+  /// 写入某章正文（没有就新建）。返回撤销所需的旧信息。
+  Future<Map<String, Object?>> upsertChapterBody(int bookId, int idx, String title, String body,
+      {required bool accepted}) async {
+    final d = await db;
+    final r = await d.query('chapters', where: 'book_id=? AND idx=?', whereArgs: [bookId, idx], limit: 1);
+    if (r.isEmpty) {
+      final id = await d.insert('chapters', {
+        'book_id': bookId,
+        'idx': idx,
+        'title': title,
+        'body': body,
+        'accepted': accepted ? 1 : 0,
+        'step': 7,
+      });
+      return {'id': id, 'idx': idx, 'title': title, 'created': true};
+    }
+    final row = r.first;
+    final id = row['id'] as int;
+    await d.update('chapters', {
+      'title': title.isEmpty ? row['title'] : title,
+      'body': body,
+      'accepted': accepted ? 1 : 0,
+      'step': 7,
+    }, where: 'id=?', whereArgs: [id]);
+    return {
+      'id': id,
+      'idx': idx,
+      'title': title.isEmpty ? '${row['title']}' : title,
+      'created': false,
+      'oldBody': '${row['body']}',
+      'oldTitle': '${row['title']}',
+      'oldAccepted': row['accepted'],
+    };
+  }
+
+  Future<void> setChapterAccepted(int id, bool v) async {
+    final d = await db;
+    await d.update('chapters', {'accepted': v ? 1 : 0}, where: 'id=?', whereArgs: [id]);
   }
 }

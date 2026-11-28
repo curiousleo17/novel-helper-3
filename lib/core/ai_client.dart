@@ -255,7 +255,7 @@ Stream<String> streamChat(
           {'role': 'user', 'content': content}
         ],
       };
-      if (maxTokens != null) body['max_tokens'] = maxTokens;
+      // 不发送 max_tokens：部分新模型不认这个参数，会直接报错。
     }
     final req = await client.postUrl(uri);
     req.headers.set('content-type', 'application/json; charset=utf-8');
